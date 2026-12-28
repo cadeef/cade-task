@@ -93,7 +93,9 @@ def main(
 ) -> None:
     """Configure shared CLI state before running a subcommand."""
     ctx.ensure_object(dict)
-    ctx.obj["project"] = list_name_from_path(project_dir)
+    project = list_name_from_path(project_dir)
+    ctx.obj["project"] = project
+    ctx.obj["project_root"] = Path(project_dir).expanduser().resolve() / project if project else None
 
 
 @app.command("list")
@@ -122,7 +124,7 @@ def list_(
     if todo:
         reminder_tasks = [task for task in reminder_tasks if not task.is_complete]
 
-    project_comment_tasks = find_project_comment_tasks()
+    project_comment_tasks = find_project_comment_tasks(ctx.obj["project_root"])
     display_tasks = build_display_tasks(reminder_tasks, project_comment_tasks)
 
     if reminders_error and not project_comment_tasks:

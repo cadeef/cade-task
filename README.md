@@ -67,13 +67,18 @@ TASK_PROJECT_DIR=/Users/cade/code
 cwd=/Users/cade/code/groceries/docs
 ```
 
-In that case, Task uses the Reminders list `groceries`.
+In that case, Task uses the Reminders list `groceries` and scans the entire `groceries` project
+for comments. A TODO in `docs/notes.md` has the same path whether you run `task list` from
+`groceries` or `groceries/docs`.
 
 If you are outside your project tree, you can always choose a list explicitly:
 
 ```sh
 task list --list groceries
 ```
+
+The `--list` option selects a Reminders list only. Outside a project, Task scans the current
+directory for comments.
 
 ## TODO Comment Support
 
