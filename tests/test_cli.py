@@ -7,6 +7,7 @@ interactions with test doubles. They should be safe to run on any machine.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, TypedDict
 
 import pytest
@@ -147,7 +148,7 @@ def test_list_command_prints_tasks(
         tasks_by_list={inferred_project: [FakeTask("Write tests"), FakeTask("Ship")]},
     )
     monkeypatch.setattr(cli, "TaskList", fake_task_list)
-    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda: [])
+    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda root: [])
 
     result = runner.invoke(cli.app, ["list"])
 
@@ -167,7 +168,7 @@ def test_list_command_uses_explicit_list(
         tasks_by_list={"Personal": [FakeTask("Pay bill")]},
     )
     monkeypatch.setattr(cli, "TaskList", fake_task_list)
-    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda: [])
+    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda root: [])
 
     result = runner.invoke(cli.app, ["list", "--list", "Personal"])
 
@@ -191,7 +192,7 @@ def test_list_command_filters_completed_tasks_when_todo_is_set(
         },
     )
     monkeypatch.setattr(cli, "TaskList", fake_task_list)
-    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda: [])
+    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda root: [])
 
     result = runner.invoke(cli.app, ["list", "--todo"])
 
@@ -209,7 +210,7 @@ def test_list_command_prints_empty_message(
     """`list` prints a friendly message when the selected list has no tasks."""
     fake_task_list, _ = fake_task_list_factory(tasks_by_list={inferred_project: []})
     monkeypatch.setattr(cli, "TaskList", fake_task_list)
-    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda: [])
+    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda root: [])
 
     result = runner.invoke(cli.app, ["list"])
 
@@ -225,7 +226,7 @@ def test_list_command_exits_when_list_is_missing(
     """`list` exits with code 1 when the Reminders list cannot be found."""
     fake_task_list, _ = fake_task_list_factory(list_not_found={inferred_project})
     monkeypatch.setattr(cli, "TaskList", fake_task_list)
-    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda: [])
+    monkeypatch.setattr(cli, "find_project_comment_tasks", lambda root: [])
 
     result = runner.invoke(cli.app, ["list"])
 
@@ -246,7 +247,7 @@ def test_list_command_includes_project_comment_tasks(
     monkeypatch.setattr(
         cli,
         "find_project_comment_tasks",
-        lambda: [ProjectCommentTask(title="TODO: remove debug print", path="src/app.py", line_number=12)],
+        lambda root: [ProjectCommentTask(title="TODO: remove debug print", path="src/app.py", line_number=12)],
     )
 
     result = runner.invoke(cli.app, ["list"])
@@ -255,6 +256,56 @@ def test_list_command_includes_project_comment_tasks(
     assert "Write tests" in result.output
     assert "TODO: remove debug print" in result.output
     assert "src/app.py:12" in result.output
+
+
+def test_list_scans_the_inferred_project_from_a_subdirectory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_task_list_factory: TaskListFactory,
+) -> None:
+    """Moving into docs keeps both the TODOs and their project-relative paths."""
+    project = tmp_path / "groceries"
+    docs = project / "docs"
+    docs.mkdir(parents=True)
+    (project / "main.py").write_text("# TODO: buy milk")
+    (docs / "notes.md").write_text("TODO: proofread")
+    (tmp_path / "other.txt").write_text("TODO: unrelated")
+    monkeypatch.setenv("TASK_PROJECT_DIR", str(tmp_path))
+    monkeypatch.chdir(docs)
+    fake_task_list, _ = fake_task_list_factory(tasks_by_list={"groceries": [FakeTask("Buy tea")]})
+    monkeypatch.setattr(cli, "TaskList", fake_task_list)
+
+    result = runner.invoke(cli.app, ["list"])
+
+    assert result.exit_code == 0
+    assert "Buy tea" in result.output
+    assert "buy milk" in result.output
+    assert "main.py:1" in result.output
+    assert "docs/notes.md:1" in result.output
+    assert "unrelated" not in result.output
+
+
+def test_explicit_list_outside_project_scans_current_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_task_list_factory: TaskListFactory,
+) -> None:
+    """A Reminders list name does not select a directory to scan."""
+    projects = tmp_path / "projects"
+    (projects / "groceries").mkdir(parents=True)
+    (projects / "groceries" / "main.py").write_text("# TODO: unrelated")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "notes.md").write_text("TODO: proofread")
+    monkeypatch.chdir(other)
+    fake_task_list, _ = fake_task_list_factory()
+    monkeypatch.setattr(cli, "TaskList", fake_task_list)
+
+    result = runner.invoke(cli.app, ["--project-dir", str(projects), "list", "--list", "groceries"])
+
+    assert result.exit_code == 0
+    assert "notes.md:1" in result.output
+    assert "unrelated" not in result.output
 
 
 def test_list_command_uses_project_comments_when_list_is_missing(
@@ -268,7 +319,7 @@ def test_list_command_uses_project_comments_when_list_is_missing(
     monkeypatch.setattr(
         cli,
         "find_project_comment_tasks",
-        lambda: [ProjectCommentTask(title="FIXME: handle edge case", path="cli.py", line_number=7)],
+        lambda root: [ProjectCommentTask(title="FIXME: handle edge case", path="cli.py", line_number=7)],
     )
 
     result = runner.invoke(cli.app, ["list"])
